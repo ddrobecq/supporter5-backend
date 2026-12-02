@@ -288,7 +288,7 @@ function resolveProgrammedCandidatesFromSource(
 
   visited.add(cycleKey);
 
-  const rows = cachedStatement(
+  const rankedRows = cachedStatement(
     `SELECT
        COALESCE("IDCLUB", '') AS "IDCLUB",
        COALESCE("PASource", '') AS "PASource"
@@ -297,6 +297,18 @@ function resolveProgrammedCandidatesFromSource(
        AND COALESCE("GROUPE", '') = ?
        AND COALESCE("PAClassement", 0) = ?`,
   ).all(parsed.tourId, parsed.groupName, parsed.rank) as Array<Record<string, unknown>>;
+
+  // Eliminatoire source not decided yet (no participant at this rank): every participant of the group remains a candidate.
+  const rows = rankedRows.length === 0 && getSourceTourMeta(parsed.tourId, new Map()).typeId === 2
+    ? cachedStatement(
+      `SELECT
+         COALESCE("IDCLUB", '') AS "IDCLUB",
+         COALESCE("PASource", '') AS "PASource"
+       FROM "PARTICIP"
+       WHERE "TUCLEUNIK" = ?
+         AND COALESCE("GROUPE", '') = ?`,
+    ).all(parsed.tourId, parsed.groupName) as Array<Record<string, unknown>>
+    : rankedRows;
 
   const names = new Set<string>();
 
@@ -317,7 +329,7 @@ function resolveProgrammedCandidatesFromSource(
   });
 
   visited.delete(cycleKey);
-  const resolved = [...names];
+  const resolved = [...names].sort((left, right) => left.localeCompare(right, 'fr', { sensitivity: 'base' }));
   cache.set(normalizedSource, resolved);
   return resolved;
 }
@@ -1744,10 +1756,30 @@ function rankParticipantsPairwise(
   return groups;
 }
 
+/** ETAT 1 (prevue) et 5 (en attente de participants) : rencontre a venir. ETAT 4 (non jouee / annulee) est definitif. */
+const UPCOMING_MATCH_STATES = new Set([1, 5]);
+
+/**
+ * Groupe eliminatoire encore en cours : un participant programme sans club, ou une rencontre
+ * du groupe a venir et non comptee. Sinon (exempt, manche unique, aucun match) le classement est calcule.
+ */
+function hasEliminatoireGroupPendingDuel(
+  participantCount: number,
+  clubCount: number,
+  matchRows: RencontresRow[],
+): boolean {
+  if (clubCount < participantCount) {
+    return true;
+  }
+  return matchRows.some((row) => !shouldCountMatch(row) && UPCOMING_MATCH_STATES.has(row.ETAT));
+}
+
+/** ranksDecided = false : stats ecrites, PAClassement = 0 (classement non tranche). */
 function writeParticipantStats(
   tourId: number,
   groupName: string,
   rankedGroups: ParticipantStats[][],
+  ranksDecided: boolean,
 ): void {
   const updateStmt = db.prepare(
     `UPDATE "PARTICIP" SET
@@ -1782,7 +1814,7 @@ function writeParticipantStats(
 
   rankedGroups.forEach((group) => {
     group.forEach((row) => updateStmt.run(
-      currentRank,
+      ranksDecided ? currentRank : 0,
       row.PANbMatch,
       row.PANbPoints,
       row.PANbVD,
@@ -1911,7 +1943,10 @@ function recomputeGroupStandings(tourId: number, groupName: string): void {
   const ranked = toInt(rules.TDTYPETOUR, 1) === 1
     ? sortParticipantsByPointsDesc(finalized, criteria, buildHeadToHeadContext(matchRows, rules))
     : rankParticipantsPairwise(finalized, criteria, buildPairwiseHeadToHeadContext(matchRows, rules));
-  writeParticipantStats(tourId, groupName, ranked);
+  // Eliminatoire : aucun rang tant que le duel du groupe est a venir (rang 0 = non tranche pour les PASource).
+  const ranksDecided = toInt(rules.TDTYPETOUR, 1) !== 2
+    || !hasEliminatoireGroupPendingDuel(participants.length, clubIds.length, matchRows);
+  writeParticipantStats(tourId, groupName, ranked, ranksDecided);
 }
 
 function recomputeAllGroupsForTour(tourId: number): void {
