@@ -1,6 +1,6 @@
 {
 	"name": "supporter-v5-backend",
-	"version": "5.64.2",
+	"version": "5.65.0",
 	"description": "API REST – Supporter v5 (Express/TypeScript + SQLite)",
 	"main": "dist/server.js",
 	"scripts": {
@@ -12,7 +12,9 @@
 		"db:indexes": "node scripts/create-indexes.js",
 		"db:migrate-indemnites": "node scripts/migrate-transac-indemnites.js",
 		"db:migrate-trafic": "node scripts/migrate-trafic.js",
-		"geoip:update": "node scripts/update-geoip.js"
+		"geoip:update": "node scripts/update-geoip.js",
+		"check:tableau": "tsx scripts/check-tableau.ts",
+		"test": "tsx --test tests/*.test.ts"
 	},
 	"dependencies": {
 		"bcryptjs": "^2.4.3",
