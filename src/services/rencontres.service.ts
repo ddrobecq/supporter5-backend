@@ -416,26 +416,6 @@ function getSourceTourMeta(tourId: number, cache: Map<number, SourceTourMeta>): 
   return meta;
 }
 
-function parseEliminatoireGroupParticipantIds(groupName: string): { leftParticipantId: number; rightParticipantId: number } | null {
-  const raw = toText(groupName);
-  if (!raw) {
-    return null;
-  }
-
-  const match = raw.match(/^(\d+)\s*vs\s*(\d+)$/i);
-  if (!match) {
-    return null;
-  }
-
-  const leftParticipantId = toInt(match[1], 0);
-  const rightParticipantId = toInt(match[2], 0);
-  if (!Number.isInteger(leftParticipantId) || leftParticipantId <= 0 || !Number.isInteger(rightParticipantId) || rightParticipantId <= 0) {
-    return null;
-  }
-
-  return { leftParticipantId, rightParticipantId };
-}
-
 function resolveParticipantClubIdForEliminatoireParticipant(participant: Record<string, unknown>): string {
   const directClubId = toText(participant.IDCLUB);
   if (directClubId) {
@@ -454,8 +434,8 @@ function isEliminatoireSourceDuelCompleted(
   source: PaSourceRef,
   allerRetour: number,
 ): boolean {
-  const pair = parseEliminatoireGroupParticipantIds(source.groupName);
-  if (!pair) {
+  // The duel is the source group's two participants, whatever the group name.
+  if (!toText(source.groupName)) {
     return false;
   }
 
@@ -466,15 +446,14 @@ function isEliminatoireSourceDuelCompleted(
        COALESCE("PASource", '') AS "PASource"
      FROM "PARTICIP"
      WHERE "TUCLEUNIK" = ?
-       AND "PACLEUNIK" IN (?, ?)`,
-  ).all(source.tourId, pair.leftParticipantId, pair.rightParticipantId) as Array<Record<string, unknown>>;
+       AND COALESCE("GROUPE", '') = ?`,
+  ).all(source.tourId, source.groupName) as Array<Record<string, unknown>>;
 
-  if (participants.length < 2) {
+  if (participants.length !== 2) {
     return false;
   }
 
-  const leftParticipant = participants.find((row) => toInt(row.PACLEUNIK, 0) === pair.leftParticipantId);
-  const rightParticipant = participants.find((row) => toInt(row.PACLEUNIK, 0) === pair.rightParticipantId);
+  const [leftParticipant, rightParticipant] = participants;
   if (!leftParticipant || !rightParticipant) {
     return false;
   }
