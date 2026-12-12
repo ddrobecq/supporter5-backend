@@ -133,6 +133,7 @@ export async function createArbitreWithWizard({ nom, prenom, natioId }: ArbitreW
 export interface ArbitreMatchRow {
   RECLEUNIK: number;
   DATE: string;
+  HEURE: string;
   DOMICILE: string;
   EXTERIEUR: string;
   DOMICILE_NOM: string;
@@ -159,6 +160,7 @@ export async function getArbitreMatches(arbitreId: string): Promise<ArbitreMatch
     `SELECT
        r.RECLEUNIK,
        COALESCE(r.DATE, '') AS DATE,
+       COALESCE(r.HEURE, '') AS HEURE,
        r.DOMICILE,
        r.EXTERIEUR,
        COALESCE(cd.CLUB, r.DOMICILE, '') AS DOMICILE_NOM,

@@ -143,6 +143,7 @@ export interface JoueurMatchEvent {
 export interface JoueurMatchRow {
   RECLEUNIK: number;
   DATE: string;
+  HEURE: string;
   DOMICILE: string;
   EXTERIEUR: string;
   DOMICILE_NOM: string;
@@ -1010,6 +1011,7 @@ export async function getJoueurMatchesForSeason(
   const rawRows = await dbAll<{
     RECLEUNIK: number;
     DATE: string;
+    HEURE: string;
     DOMICILE: string;
     EXTERIEUR: string;
     DOMICILE_NOM: string;
@@ -1028,7 +1030,7 @@ export async function getJoueurMatchesForSeason(
     EVENTS_JSON: string;
   }>(
     `SELECT
-       matches.RECLEUNIK, matches.DATE, matches.DOMICILE, matches.EXTERIEUR,
+       matches.RECLEUNIK, matches.DATE, matches.HEURE, matches.DOMICILE, matches.EXTERIEUR,
        matches.DOMICILE_NOM, matches.EXTERIEUR_NOM,
        matches.BUTDOM, matches.BUTEXT, matches.TABDOM, matches.TABEXT, matches.ETAT,
        matches.TOUR_NOM, matches.COMPET_NOM, matches.COCLEUNIK, matches.SAISON,
@@ -1070,6 +1072,7 @@ export async function getJoueurMatchesForSeason(
        SELECT
          r.RECLEUNIK,
          COALESCE(r.DATE, '') AS DATE,
+         COALESCE(r.HEURE, '') AS HEURE,
          r.DOMICILE,
          r.EXTERIEUR,
          COALESCE(cd.CLUB, r.DOMICILE, '') AS DOMICILE_NOM,
@@ -1100,6 +1103,7 @@ export async function getJoueurMatchesForSeason(
        SELECT
          r.RECLEUNIK,
          COALESCE(r.DATE, '') AS DATE,
+         COALESCE(r.HEURE, '') AS HEURE,
          r.DOMICILE,
          r.EXTERIEUR,
          COALESCE(cd.CLUB, r.DOMICILE, '') AS DOMICILE_NOM,

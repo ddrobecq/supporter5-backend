@@ -1,7 +1,7 @@
 import db, { dbAll, dbGet, dbRun } from '../config/database';
 import { AppError, QueryParams, PaginatedResult } from '../types';
 import { sanitizeSort, buildWhere, parsePageParams } from './queryBuilder';
-import { normalizeDayDateFields } from './dates';
+import { normalizeDayDateFields, validateTimeFields } from './dates';
 import { sanitizeImageFields } from './imageUpload';
 import { normalizeSearchText, rowMatchesSearch } from './searchUtils';
 
@@ -136,7 +136,7 @@ export function createEntityService(config: EntityConfig) {
     return source;
   }
 
-  /** Whitelist (aliases, real columns, PK only on create), business hook, day dates, then non-empty check. */
+  /** Whitelist (aliases, real columns, PK only on create), business hook, day dates, times of day, then non-empty check. */
   async function prepareWriteBody(
     rawBody: Record<string, unknown>,
     mode: 'create' | 'update',
@@ -144,7 +144,7 @@ export function createEntityService(config: EntityConfig) {
   ): Promise<Record<string, unknown>> {
     const picked = pickWritableFields(applyWriteAliases(rawBody), { allowPk: mode === 'create' });
     const prepared = prepareWrite ? await prepareWrite(picked, mode, id) : picked;
-    const body = normalizeDayDateFields(table, prepared);
+    const body = validateTimeFields(table, normalizeDayDateFields(table, prepared));
     if (!Object.keys(body).length) throw new AppError(400, 'No fields provided');
     return body;
   }

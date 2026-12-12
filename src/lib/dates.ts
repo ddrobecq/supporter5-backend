@@ -2,7 +2,7 @@ import { AppError } from '../types';
 
 /**
  * Day-precision date columns (stored as TEXT "YYYY-MM-DD", '' when unknown).
- * Timestamps and time columns are intentionally excluded.
+ * Timestamps are excluded; time-of-day columns are validated separately (TIME_OF_DAY_COLUMNS).
  */
 const DAY_DATE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   BLESSURE: ['DATE'],
@@ -112,6 +112,52 @@ export function normalizeDayDateFields(table: string, body: Record<string, unkno
   }
 
   return result;
+}
+
+/**
+ * Time-of-day columns (Europe/Paris wall-clock TEXT "HH:MM", '' or NULL when unknown).
+ * Validated only, never rewritten: the front sends Paris time, the back stores what it receives.
+ */
+const TIME_OF_DAY_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  RENCO: ['HEURE'],
+  TOUR: ['TUHEURE', 'TU_HEURETIRAGE'],
+};
+
+const TIME_OF_DAY_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * Accepts "HH:MM" (00:00-23:59), '' or null/undefined (unknown).
+ * Throws AppError(400) for anything else (numbers, "20h00", "16:0", "24:00", surrounding blanks...).
+ * `field` is the complement of the error message, e.g. "(HEURE)" -> "L'heure (HEURE) est invalide.".
+ */
+export function assertTimeOfDay(value: unknown, field?: string): void {
+  if (value === undefined || value === null || value === '') {
+    return;
+  }
+  if (typeof value !== 'string' || !TIME_OF_DAY_PATTERN.test(value)) {
+    const complement = field?.trim();
+    throw new AppError(400, `${complement ? `L'heure ${complement}` : "L'heure"} est invalide.`);
+  }
+}
+
+/**
+ * Validates every present time-of-day column of `table` in `body` (case-insensitive names).
+ * Returns `body` unchanged; unknown tables are not checked.
+ */
+export function validateTimeFields(table: string, body: Record<string, unknown>): Record<string, unknown> {
+  const tableKey = Object.keys(TIME_OF_DAY_COLUMNS).find((name) => name.toUpperCase() === table.toUpperCase());
+  if (!tableKey) {
+    return body;
+  }
+
+  const timeColumns = new Set(TIME_OF_DAY_COLUMNS[tableKey].map((col) => col.toUpperCase()));
+  for (const [key, value] of Object.entries(body)) {
+    if (timeColumns.has(key.toUpperCase())) {
+      assertTimeOfDay(value, `(${key})`);
+    }
+  }
+
+  return body;
 }
 
 /**

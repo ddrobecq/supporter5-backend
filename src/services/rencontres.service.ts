@@ -8,7 +8,7 @@ import { officialMatchSql, playedMatchSql } from '../lib/supportedMatches';
 import { getSupportedClubIdFromEnv } from '../lib/supportedClub';
 import { reassignTransactionSeasonsAround } from '../lib/transactionSeason';
 import { AppError } from '../types';
-import { normalizeDayDate, normalizeDayDateFields } from '../lib/dates';
+import { assertTimeOfDay, normalizeDayDate, normalizeDayDateFields, validateTimeFields } from '../lib/dates';
 import { getLatestTerrainForClub } from '../lib/clubTerrain';
 import { buildCircCompletResolver, type CircCompletSourceRow } from '../lib/circComplet';
 import { OWN_GOAL_PLAYER_CODE } from '../lib/matchEvents';
@@ -1983,7 +1983,7 @@ function assertValidRencontreBody(body: Record<string, unknown>): void {
 async function createWithImpact(body: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
   assertValidRencontreBody(body);
 
-  const payload = normalizeDayDateFields('RENCO', baseService.pickWritableFields(body, { allowPk: true }));
+  const payload = validateTimeFields('RENCO', normalizeDayDateFields('RENCO', baseService.pickWritableFields(body, { allowPk: true })));
   if (Object.prototype.hasOwnProperty.call(payload, 'IDCIRC')) {
     payload.IDCIRC = normalizeOptionalText(payload.IDCIRC);
   }
@@ -2033,7 +2033,7 @@ async function createWithImpact(body: Record<string, unknown>): Promise<Record<s
 async function updateWithImpact(id: string | number, body: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
   const rencontreId = requirePositiveInt(id, 'Identifiant de rencontre invalide.');
 
-  const normalizedBody = normalizeDayDateFields('RENCO', baseService.pickWritableFields(body, { allowPk: false }));
+  const normalizedBody = validateTimeFields('RENCO', normalizeDayDateFields('RENCO', baseService.pickWritableFields(body, { allowPk: false })));
   if (Object.prototype.hasOwnProperty.call(normalizedBody, 'IDCIRC')) {
     normalizedBody.IDCIRC = normalizeOptionalText(normalizedBody.IDCIRC);
   }
@@ -2173,6 +2173,7 @@ export async function importRencontresForTour(
 
   const prepared = rows.map((row, index) => {
     const date = normalizeDayDate(row.DATE, { required: true, field: `de la ligne ${index + 1}` });
+    assertTimeOfDay(row.HEURE, `de la ligne ${index + 1}`);
     const domicile = toText(row.DOMICILE);
     const exterieur = toText(row.EXTERIEUR);
     if (!domicile || !exterieur) {
