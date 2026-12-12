@@ -1,8 +1,11 @@
 import { createEntityService } from '../lib/baseService';
 import { dbGet, dbAll } from '../config/database';
 import { levenshteinDistance, normalizeSearchText, rankSuggestions } from '../lib/searchUtils';
-import { requireBodyObject, requireUpperCaseCode, toText } from '../lib/coerce';
+import { requireBodyObject, requireText, requireUpperCaseCode, toText } from '../lib/coerce';
 import { AppError } from '../types';
+import { officialMatchSql, playedMatchSql } from '../lib/supportedMatches';
+import { getSupportedClubIdFromEnv } from '../lib/supportedClub';
+import { joueurPresentSql } from './stats/joueur/joueurPresent';
 
 /** Generates IDARBITRE (MAX + 1, 4 digits) when missing, then checks the required fields. */
 async function prepareWrite(body: Record<string, unknown>, mode: 'create' | 'update'): Promise<Record<string, unknown>> {
@@ -127,8 +130,175 @@ export async function createArbitreWithWizard({ nom, prenom, natioId }: ArbitreW
   });
 }
 
+export interface ArbitreMatchRow {
+  RECLEUNIK: number;
+  DATE: string;
+  DOMICILE: string;
+  EXTERIEUR: string;
+  DOMICILE_NOM: string;
+  EXTERIEUR_NOM: string;
+  BUTDOM: number;
+  BUTEXT: number;
+  TABDOM: number;
+  TABEXT: number;
+  ETAT: number;
+  TOUR_NOM: string;
+  COMPET_NOM: string;
+  COCLEUNIK: number;
+  SAISON: string;
+}
+
+/**
+ * Every RENCO officiated by the referee (any MATCH row with this IDARBITRE), all seasons,
+ * official or not, played or not. One row per RENCO; DATE ascending, empty dates last.
+ */
+export async function getArbitreMatches(arbitreId: string): Promise<ArbitreMatchRow[]> {
+  const id = requireText(arbitreId, 'Identifiant arbitre invalide.');
+
+  return dbAll<ArbitreMatchRow>(
+    `SELECT
+       r.RECLEUNIK,
+       COALESCE(r.DATE, '') AS DATE,
+       r.DOMICILE,
+       r.EXTERIEUR,
+       COALESCE(cd.CLUB, r.DOMICILE, '') AS DOMICILE_NOM,
+       COALESCE(ce.CLUB, r.EXTERIEUR, '') AS EXTERIEUR_NOM,
+       COALESCE(r.BUTDOM, 0) AS BUTDOM,
+       COALESCE(r.BUTEXT, 0) AS BUTEXT,
+       COALESCE(r.TABDOM, 0) AS TABDOM,
+       COALESCE(r.TABEXT, 0) AS TABEXT,
+       COALESCE(r.ETAT, 0) AS ETAT,
+       COALESCE(tour.NOM, '') AS TOUR_NOM,
+       COALESCE(co.NOM, '') AS COMPET_NOM,
+       COALESCE(co.COCLEUNIK, 0) AS COCLEUNIK,
+       COALESCE(r.SAISON, '') AS SAISON
+     FROM RENCO r
+     LEFT JOIN TOUR tour ON tour.TUCLEUNIK = r.TUCLEUNIK
+     LEFT JOIN COMPET co ON co.COCLEUNIK = tour.COCLEUNIK
+     LEFT JOIN CLUB cd ON cd.IDCLUB = r.DOMICILE
+     LEFT JOIN CLUB ce ON ce.IDCLUB = r.EXTERIEUR
+     WHERE EXISTS (SELECT 1 FROM MATCH m WHERE m.RECLEUNIK = r.RECLEUNIK AND m.IDARBITRE = ?)
+     ORDER BY (COALESCE(r.DATE, '') = '') ASC, r.DATE ASC, r.RECLEUNIK ASC`,
+    [id],
+  );
+}
+
+export interface ArbitreStatJoueur {
+  IDJOUEUR: string;
+  NOM: string;
+  PRENOM: string;
+  SURNOM: string | null;
+  IDNATIO: string | null;
+  EN_CLUB: number;
+  JAUNES: number;
+  ROUGES: number;
+}
+
+export interface ArbitreStats {
+  cartons: { jaunes: number; rouges: number };
+  joueursSanctionnes: ArbitreStatJoueur[];
+  resultats: { victoires: number; nuls: number; defaites: number };
+}
+
+/**
+ * Supported-club players (EVENT.ADVERSAIRE = 0, JOUEUR1) with at least two cards (yellow 3/4 or red 5)
+ * from the referee, matches in scope. Sorted by weighted score (1 red = 2 yellows), then name.
+ */
+function getSanctionedPlayers(arbitreId: string): Promise<ArbitreStatJoueur[]> {
+  return dbAll<ArbitreStatJoueur>(
+    `SELECT
+       jr.IDJOUEUR,
+       jr.NOM,
+       jr.PRENOM,
+       jr.SURNOM,
+       jr.IDNATIO,
+       CASE WHEN ${joueurPresentSql()} THEN 1 ELSE 0 END AS EN_CLUB,
+       SUM(CASE WHEN e.TYPE_EVENT IN (3, 4) THEN 1 ELSE 0 END) AS JAUNES,
+       SUM(CASE WHEN e.TYPE_EVENT = 5 THEN 1 ELSE 0 END) AS ROUGES
+     FROM EVENT e
+     INNER JOIN MATCH m ON m.MACLEUNIK = e.MACLEUNIK
+     INNER JOIN RENCO r ON r.RECLEUNIK = m.RECLEUNIK
+     INNER JOIN JOUEURRG jr ON jr.IDJOUEUR = e.JOUEUR1
+     WHERE m.IDARBITRE = ?
+       AND ${officialMatchSql('r')}
+       AND ${playedMatchSql('r')}
+       AND e.ADVERSAIRE = 0
+       AND e.TYPE_EVENT IN (3, 4, 5)
+     GROUP BY jr.IDJOUEUR, jr.NOM, jr.PRENOM, jr.SURNOM, jr.IDNATIO
+     HAVING COUNT(*) >= 2
+     ORDER BY (JAUNES + 2 * ROUGES) DESC, jr.NOM ASC, jr.PRENOM ASC`,
+    [arbitreId],
+  );
+}
+
+/**
+ * Stats of the referee over the official and played matches he officiated (MATCH.IDARBITRE).
+ * Cards: events of his MATCH rows only. Results: one per RENCO involving the supported club, winner decided
+ * by READMIN (4 = double defeat), else score, else shoot-out.
+ */
+export async function getArbitreStats(arbitreId: string): Promise<ArbitreStats> {
+  const id = requireText(arbitreId, 'Identifiant arbitre invalide.');
+  const supportedClubId = getSupportedClubIdFromEnv();
+
+  const cartons = await dbGet<{ JAUNES: number | null; ROUGES: number | null }>(
+    `SELECT
+       SUM(CASE WHEN e.TYPE_EVENT IN (3, 4) THEN 1 ELSE 0 END) AS JAUNES,
+       SUM(CASE WHEN e.TYPE_EVENT = 5 THEN 1 ELSE 0 END) AS ROUGES
+     FROM EVENT e
+     INNER JOIN MATCH m ON m.MACLEUNIK = e.MACLEUNIK
+     INNER JOIN RENCO r ON r.RECLEUNIK = m.RECLEUNIK
+     WHERE m.IDARBITRE = ?
+       AND ${officialMatchSql('r')}
+       AND ${playedMatchSql('r')}
+       AND e.TYPE_EVENT IN (3, 4, 5)`,
+    [id],
+  );
+
+  const resultats = await dbGet<{ VICTOIRES: number | null; NULS: number | null; DEFAITES: number | null }>(
+    `WITH outcomes AS (
+       SELECT
+         CASE
+           WHEN COALESCE(r.READMIN, 0) = 4 THEN 'D'
+           WHEN COALESCE(r.READMIN, 0) = 3 THEN 'N'
+           WHEN COALESCE(r.READMIN, 0) IN (1, 2) THEN
+             CASE WHEN (r.READMIN = 1) = (r.DOMICILE = ?) THEN 'V' ELSE 'D' END
+           WHEN COALESCE(r.BUTDOM, 0) <> COALESCE(r.BUTEXT, 0) THEN
+             CASE WHEN (COALESCE(r.BUTDOM, 0) > COALESCE(r.BUTEXT, 0)) = (r.DOMICILE = ?) THEN 'V' ELSE 'D' END
+           WHEN COALESCE(r.TABDOM, 0) <> COALESCE(r.TABEXT, 0) THEN
+             CASE WHEN (COALESCE(r.TABDOM, 0) > COALESCE(r.TABEXT, 0)) = (r.DOMICILE = ?) THEN 'V' ELSE 'D' END
+           ELSE 'N'
+         END AS OUTCOME
+       FROM RENCO r
+       WHERE EXISTS (SELECT 1 FROM MATCH m WHERE m.RECLEUNIK = r.RECLEUNIK AND m.IDARBITRE = ?)
+         AND ${officialMatchSql('r')}
+         AND ${playedMatchSql('r')}
+         AND (r.DOMICILE = ? OR r.EXTERIEUR = ?)
+     )
+     SELECT
+       SUM(CASE WHEN OUTCOME = 'V' THEN 1 ELSE 0 END) AS VICTOIRES,
+       SUM(CASE WHEN OUTCOME = 'N' THEN 1 ELSE 0 END) AS NULS,
+       SUM(CASE WHEN OUTCOME = 'D' THEN 1 ELSE 0 END) AS DEFAITES
+     FROM outcomes`,
+    [supportedClubId, supportedClubId, supportedClubId, id, supportedClubId, supportedClubId],
+  );
+
+  const joueursSanctionnes = await getSanctionedPlayers(id);
+
+  return {
+    cartons: { jaunes: Number(cartons?.JAUNES ?? 0), rouges: Number(cartons?.ROUGES ?? 0) },
+    joueursSanctionnes,
+    resultats: {
+      victoires: Number(resultats?.VICTOIRES ?? 0),
+      nuls: Number(resultats?.NULS ?? 0),
+      defaites: Number(resultats?.DEFAITES ?? 0),
+    },
+  };
+}
+
 export default {
   ...baseService,
   getArbitreSuggestions,
   createArbitreWithWizard,
+  getArbitreMatches,
+  getArbitreStats,
 };
