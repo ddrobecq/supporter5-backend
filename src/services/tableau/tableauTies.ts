@@ -7,9 +7,19 @@ function pairKey(x: string, y: string): string {
 }
 
 /**
+ * Same rule as the PASource propagation (isEliminatoireSourceDuelCompleted): every match of the tie
+ * finished (ETAT 3, ETAT 4 already excluded) and at least one played leg, two for a two-legged tie.
+ */
+function isTieCompleted(ms: RawMatch[], allerRetour: boolean): boolean {
+  const played = ms.filter((m) => m.etat === 3).length
+  return played === ms.length && played >= (allerRetour ? 2 : 1)
+}
+
+/**
  * Builds the ties of a knockout tour. Ties come from PARTICIP groups of exactly two clubs
- * (qualified club = stored PAClassement 1, never recomputed); pairs that only have matches
- * are listed too, without winner. ETAT 4 matches are ignored entirely.
+ * (qualified club = stored PAClassement 1, never recomputed, only once the tie is completed: the rank is
+ * provisional before that); pairs that only have matches are listed too, without winner.
+ * ETAT 4 matches are ignored entirely.
  */
 export function buildTies(tour: RawTour): Tie[] {
   const byPair = new Map<string, RawMatch[]>()
@@ -35,7 +45,8 @@ export function buildTies(tour: RawTour): Tie[] {
   for (const [groupe, ps] of groups) {
     if (ps.length !== 2 || ps[0].club === ps[1].club) continue
     const rank1 = ps.filter((p) => p.rang === 1)
-    pairs.push({ a: ps[0].club, b: ps[1].club, winner: rank1.length === 1 ? rank1[0].club : null, groupe })
+    const completed = isTieCompleted(byPair.get(pairKey(ps[0].club, ps[1].club)) ?? [], tour.allerRetour === true)
+    pairs.push({ a: ps[0].club, b: ps[1].club, winner: completed && rank1.length === 1 ? rank1[0].club : null, groupe })
     seen.add(pairKey(ps[0].club, ps[1].club))
   }
   for (const [k, ms] of byPair) {

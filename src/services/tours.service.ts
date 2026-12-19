@@ -6,6 +6,7 @@ import { createEntityService } from '../lib/baseService';
 import { assertCanDelete, type IntegrityChecker } from '../lib/fkIntegrity';
 import { isTourCompleted } from './rencontres.service';
 import { getMalusByParticipant, type ParticipantMalus } from './malus.service';
+import { qualifiedSideSql } from '../lib/qualifiedSide';
 
 export interface CompetitionTourGridRow {
   TUCLEUNIK: number;
@@ -161,6 +162,10 @@ export interface TourRencontreRow {
   TABEXT: number;
   PADOMSource: string;
   PAEXTSource: string;
+  /** 1 when the home club is the single 1st (provisional or final) of its group in an eliminatory tour, 0 otherwise. */
+  DOM_QUALIFIE: number;
+  /** Same as DOM_QUALIFIE for the away club. */
+  EXT_QUALIFIE: number;
 }
 
 /** TOUR = tours / phases de compétition */
@@ -788,7 +793,9 @@ async function getTourRencontres(tourId: string | number): Promise<TourRencontre
        "TABDOM",
        "TABEXT",
        "PADOMSource",
-       "PAEXTSource"
+       "PAEXTSource",
+       ${qualifiedSideSql('"RENCO"."TUCLEUNIK"', '"RENCO"."DOMICILE"')} AS "DOM_QUALIFIE",
+       ${qualifiedSideSql('"RENCO"."TUCLEUNIK"', '"RENCO"."EXTERIEUR"')} AS "EXT_QUALIFIE"
      FROM "RENCO"
      WHERE "TUCLEUNIK" = ?
      ORDER BY "RECLEUNIK" ASC`,
@@ -813,6 +820,8 @@ async function getTourRencontres(tourId: string | number): Promise<TourRencontre
     TABEXT: Number(row.TABEXT ?? 0) || 0,
     PADOMSource: String(row.PADOMSource ?? ''),
     PAEXTSource: String(row.PAEXTSource ?? ''),
+    DOM_QUALIFIE: Number(row.DOM_QUALIFIE ?? 0) || 0,
+    EXT_QUALIFIE: Number(row.EXT_QUALIFIE ?? 0) || 0,
   }));
 }
 

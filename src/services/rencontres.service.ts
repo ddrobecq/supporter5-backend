@@ -13,6 +13,7 @@ import { getLatestTerrainForClub } from '../lib/clubTerrain';
 import { buildCircCompletResolver, type CircCompletSourceRow } from '../lib/circComplet';
 import { OWN_GOAL_PLAYER_CODE } from '../lib/matchEvents';
 import { recomputeTourDates } from '../lib/tourDates';
+import { qualifiedSideSql } from '../lib/qualifiedSide';
 
 export interface CalendarMatchRow {
   RECLEUNIK: string | number;
@@ -38,6 +39,10 @@ export interface CalendarMatchRow {
   TABEXT: number;
   DOMICILE_NOM: string;
   EXTERIEUR_NOM: string;
+  /** 1 when the home club is the single 1st (provisional or final) of its group in an eliminatory tour, 0 otherwise. */
+  DOM_QUALIFIE: number;
+  /** Same as DOM_QUALIFIE for the away club. */
+  EXT_QUALIFIE: number;
 }
 
 export interface RencontreDetailRow {
@@ -289,18 +294,23 @@ function resolveProgrammedCandidatesFromSource(
 
   visited.add(cycleKey);
 
-  const rankedRows = cachedStatement(
-    `SELECT
-       COALESCE("IDCLUB", '') AS "IDCLUB",
-       COALESCE("PASource", '') AS "PASource"
-     FROM "PARTICIP"
-     WHERE "TUCLEUNIK" = ?
-       AND COALESCE("GROUPE", '') = ?
-       AND COALESCE("PAClassement", 0) = ?`,
-  ).all(parsed.tourId, parsed.groupName, parsed.rank) as Array<Record<string, unknown>>;
+  // Eliminatoire ranks are provisional until the duel is completed: they never narrow the candidates before that.
+  const sourceIsEliminatoire = getSourceTourMeta(parsed.tourId, new Map()).typeId === 2;
+  const rankedRows = sourceIsEliminatoire && !canResolveSourceForPropagation(normalizedSource, new Map())
+    ? []
+    : cachedStatement(
+      `SELECT
+         COALESCE("IDCLUB", '') AS "IDCLUB",
+         COALESCE("PASource", '') AS "PASource"
+       FROM "PARTICIP"
+       WHERE "TUCLEUNIK" = ?
+         AND COALESCE("GROUPE", '') = ?
+         AND COALESCE("PAClassement", 0) = ?`,
+    ).all(parsed.tourId, parsed.groupName, parsed.rank) as Array<Record<string, unknown>>;
 
-  // Eliminatoire source not decided yet (no participant at this rank): every participant of the group remains a candidate.
-  const rows = rankedRows.length === 0 && getSourceTourMeta(parsed.tourId, new Map()).typeId === 2
+  // Eliminatoire source not decided yet (duel not completed or no participant at this rank): every participant
+  // of the group remains a candidate.
+  const rows = rankedRows.length === 0 && sourceIsEliminatoire
     ? cachedStatement(
       `SELECT
          COALESCE("IDCLUB", '') AS "IDCLUB",
@@ -469,7 +479,8 @@ function isEliminatoireSourceDuelCompleted(
   const counters = cachedStatement(
     `SELECT
        COUNT(*) AS "TOTAL",
-       SUM(CASE WHEN COALESCE("ETAT", 0) = 3 THEN 1 ELSE 0 END) AS "DONE"
+       SUM(CASE WHEN COALESCE("ETAT", 0) = 3 THEN 1 ELSE 0 END) AS "DONE",
+       SUM(CASE WHEN COALESCE("ETAT", 0) NOT IN (3, 4) THEN 1 ELSE 0 END) AS "PENDING"
      FROM "RENCO"
      WHERE "TUCLEUNIK" = ?
        AND (
@@ -485,7 +496,8 @@ function isEliminatoireSourceDuelCompleted(
     return false;
   }
 
-  return done >= requiredCompletedMatches;
+  // Ranks are provisional while any match of the duel (replay, in-progress leg...) is still to be finished.
+  return done >= requiredCompletedMatches && toInt(counters?.PENDING, 0) === 0;
 }
 
 function canResolveSourceForPropagation(sourceValue: string, metaCache: Map<number, SourceTourMeta>): boolean {
@@ -1128,7 +1140,7 @@ function determineOutcome(row: RencontresRow): MatchOutcome {
 
 /**
  * FIN_PROLONG = 3 (tirs au but apres prolongation) ou FIN_TPS_REG = 5 (tirs au but des la fin du temps reglementaire) :
- * en poule, un nul departage aux TaB compte comme victoire / defaite.
+ * un nul departage aux TaB compte comme victoire / defaite, quel que soit le type de tour (poule ou eliminatoire).
  */
 const FIN_PROLONG_PENALTIES = 3;
 const FIN_TPS_REG_PENALTIES = 5;
@@ -1140,7 +1152,7 @@ function determineStandingsOutcome(row: RencontresRow, rules: TourDefRules): Mat
   if (outcome !== 'draw' || (adminDecision >= 1 && adminDecision <= 4)) return outcome;
   const penaltiesDecide =
     toInt(rules.FIN_PROLONG) === FIN_PROLONG_PENALTIES || toInt(rules.FIN_TPS_REG) === FIN_TPS_REG_PENALTIES;
-  if (toInt(rules.TDTYPETOUR, 1) !== 1 || !penaltiesDecide) return outcome;
+  if (!penaltiesDecide) return outcome;
   if (row.TABDOM === row.TABEXT) return outcome;
   return row.TABDOM > row.TABEXT ? 'dom-win' : 'ext-win';
 }
@@ -1744,25 +1756,16 @@ function rankParticipantsPairwise(
   return groups;
 }
 
-/** ETAT 1 (prevue) et 5 (en attente de participants) : rencontre a venir. ETAT 4 (non jouee / annulee) est definitif. */
-const UPCOMING_MATCH_STATES = new Set([1, 5]);
-
 /**
- * Groupe eliminatoire encore en cours : un participant programme sans club, ou une rencontre
- * du groupe a venir et non comptee. Sinon (exempt, manche unique, aucun match) le classement est calcule.
+ * Groupe eliminatoire sans aucune rencontre comptee (shouldCountMatch) : rang non tranche (0), sinon un club
+ * seul connu ou des clubs tous a egalite paraitraient qualifies sans avoir joue. Un groupe d'un seul
+ * participant (exempt) reste classe : il est qualifie d'office.
  */
-function hasEliminatoireGroupPendingDuel(
-  participantCount: number,
-  clubCount: number,
-  matchRows: RencontresRow[],
-): boolean {
-  if (clubCount < participantCount) {
-    return true;
-  }
-  return matchRows.some((row) => !shouldCountMatch(row) && UPCOMING_MATCH_STATES.has(row.ETAT));
+function hasNoCountedEliminatoireMatch(participantCount: number, matchRows: RencontresRow[]): boolean {
+  return participantCount > 1 && !matchRows.some((row) => shouldCountMatch(row));
 }
 
-/** ranksDecided = false : stats ecrites, PAClassement = 0 (classement non tranche). */
+/** ranksDecided = false : stats ecrites, PAClassement = 0 (aucun match compte, classement non tranche). */
 function writeParticipantStats(
   tourId: number,
   groupName: string,
@@ -1931,9 +1934,10 @@ function recomputeGroupStandings(tourId: number, groupName: string): void {
   const ranked = toInt(rules.TDTYPETOUR, 1) === 1
     ? sortParticipantsByPointsDesc(finalized, criteria, buildHeadToHeadContext(matchRows, rules))
     : rankParticipantsPairwise(finalized, criteria, buildPairwiseHeadToHeadContext(matchRows, rules));
-  // Eliminatoire : aucun rang tant que le duel du groupe est a venir (rang 0 = non tranche pour les PASource).
+  // Eliminatoire : classement provisoire tenu a jour (match en cours, aller seul joue), rang 0 tant qu'aucun
+  // match n'est compte. Les PASource ne sont resolus qu'une fois le duel termine (canResolveSourceForPropagation).
   const ranksDecided = toInt(rules.TDTYPETOUR, 1) !== 2
-    || !hasEliminatoireGroupPendingDuel(participants.length, clubIds.length, matchRows);
+    || !hasNoCountedEliminatoireMatch(participants.length, matchRows);
   writeParticipantStats(tourId, groupName, ranked, ranksDecided);
 }
 
@@ -2291,7 +2295,9 @@ export async function getCalendarByDate(date: string): Promise<CalendarMatchRow[
       r.PADOMSource,
       r.PAEXTSource,
       COALESCE(cd.CLUB, r.DOMICILE) AS DOMICILE_NOM,
-      COALESCE(ce.CLUB, r.EXTERIEUR) AS EXTERIEUR_NOM
+      COALESCE(ce.CLUB, r.EXTERIEUR) AS EXTERIEUR_NOM,
+      ${qualifiedSideSql('r.TUCLEUNIK', 'r.DOMICILE')} AS DOM_QUALIFIE,
+      ${qualifiedSideSql('r.TUCLEUNIK', 'r.EXTERIEUR')} AS EXT_QUALIFIE
      FROM RENCO r
          LEFT JOIN CIRC c ON c.IDCIRC = r.IDCIRC
          LEFT JOIN TOUR t ON t.TUCLEUNIK = r.TUCLEUNIK
@@ -2746,6 +2752,10 @@ export interface TourMatchWithNamesRow {
   TABEXT: number;
   ETAT: number;
   IDCIRC: string | null;
+  /** 1 when the home club is the single 1st (provisional or final) of its group in an eliminatory tour, 0 otherwise. */
+  DOM_QUALIFIE: number;
+  /** Same as DOM_QUALIFIE for the away club. */
+  EXT_QUALIFIE: number;
 }
 
 export async function getTourMatchesForRencontre(id: string | number): Promise<TourMatchWithNamesRow[]> {
@@ -2767,7 +2777,9 @@ export async function getTourMatchesForRencontre(id: string | number): Promise<T
       r."PADOMSource",
       r."PAEXTSource",
        COALESCE(cd."CLUB", r."DOMICILE") AS "DOMICILE_NOM",
-       COALESCE(ce."CLUB", r."EXTERIEUR") AS "EXTERIEUR_NOM"
+       COALESCE(ce."CLUB", r."EXTERIEUR") AS "EXTERIEUR_NOM",
+       ${qualifiedSideSql('r.TUCLEUNIK', 'r.DOMICILE')} AS "DOM_QUALIFIE",
+       ${qualifiedSideSql('r.TUCLEUNIK', 'r.EXTERIEUR')} AS "EXT_QUALIFIE"
      FROM "RENCO" r
      LEFT JOIN "CLUB" cd ON cd."IDCLUB" = r."DOMICILE"
      LEFT JOIN "CLUB" ce ON ce."IDCLUB" = r."EXTERIEUR"
@@ -2806,6 +2818,8 @@ export async function getTourMatchesForRencontre(id: string | number): Promise<T
     TABEXT: toInt(row.TABEXT),
     ETAT: toInt(row.ETAT, 1) || 1,
     IDCIRC: row.IDCIRC == null ? null : toText(row.IDCIRC),
+    DOM_QUALIFIE: toInt(row.DOM_QUALIFIE),
+    EXT_QUALIFIE: toInt(row.EXT_QUALIFIE),
   }));
 }
 

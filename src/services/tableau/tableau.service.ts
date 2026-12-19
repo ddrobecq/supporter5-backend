@@ -15,7 +15,7 @@ export interface CompetitionTableau {
 }
 
 interface CompetRow { id: number; nom: string; saison: string; idEpreuve: number }
-interface TourRow { id: number; nom: string; ordre: number; final: number; nbMatch: number; type: number }
+interface TourRow { id: number; nom: string; ordre: number; final: number; nbMatch: number; type: number; allerRetour: number | null }
 interface PartRow extends RawParticip { tourId: number }
 interface QualifRow extends RawQualif { tourId: number }
 interface MatchRow extends RawMatch { tourId: number }
@@ -35,7 +35,8 @@ export async function getCompetitionTableau(id: number): Promise<CompetitionTabl
   if (!compet) return null
 
   const tourRows = await dbAll<TourRow>(
-    `SELECT t.TUCLEUNIK AS id, t.NOM AS nom, t.TU_ORDRE AS ordre, t.TU_FINAL AS final, t.NB_MATCH AS nbMatch, d.TDTYPETOUR AS type
+    `SELECT t.TUCLEUNIK AS id, t.NOM AS nom, t.TU_ORDRE AS ordre, t.TU_FINAL AS final, t.NB_MATCH AS nbMatch, d.TDTYPETOUR AS type,
+            d.ALLER_RETOUR AS allerRetour
        FROM TOUR t JOIN TOURDEF d ON d.TDCLEUNIK = t.TDCLEUNIK
       WHERE t.COCLEUNIK = ?`,
     [id],
@@ -85,6 +86,7 @@ export async function getCompetitionTableau(id: number): Promise<CompetitionTabl
     final: t.final !== 0 && t.final !== null,
     nbMatch: t.nbMatch ?? 0,
     type: t.type === 1 ? 1 : 2,
+    allerRetour: Number(t.allerRetour) === 1,
     part: parts.get(t.id) ?? [],
     qualif: qualifs.get(t.id) ?? [],
     matches: matches.get(t.id) ?? [],

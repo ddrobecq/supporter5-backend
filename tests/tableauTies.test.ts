@@ -95,3 +95,13 @@ test('empty club ids and empty dates are ignored', () => {
   assert.equal(loaded.clubs.has(''), false)
   assert.equal(loaded.first, '2024-05-01')
 })
+
+test('provisional PAClassement 1 is not a winner until the tie is completed', () => {
+  const parts = [part('A', 'Match 01', 1), part('B', 'Match 01', 2)]
+  const [pending] = buildTies(tour(1, 1, [match('A', 'B', '2024-09-01', 1, 0), match('B', 'A', '2024-09-08', 0, 0, { etat: 1 })], parts))
+  assert.equal(pending.winner, null)
+  const firstLegOnly: RawTour = { ...tour(2, 1, [match('A', 'B', '2024-09-01', 1, 0)], parts), allerRetour: true }
+  assert.equal(buildTies(firstLegOnly)[0].winner, null)
+  const [done] = buildTies({ ...tour(3, 1, [match('A', 'B', '2024-09-01', 1, 0), match('B', 'A', '2024-09-08', 0, 0)], parts), allerRetour: true })
+  assert.equal(done.winner, 'A')
+})

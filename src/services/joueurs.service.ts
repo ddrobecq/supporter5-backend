@@ -7,6 +7,7 @@ import { normalizeDayDate } from '../lib/dates';
 import { resolveTransactionSeason } from '../lib/transactionSeason';
 import { fetchGridPage, type GridPageResult, type GridPagination } from '../lib/gridPagination';
 import { AppError } from '../types';
+import { qualifiedSideSql } from '../lib/qualifiedSide';
 
 // Deliberately excludes PHOTO BLOB: image payloads are served via /api/images only.
 const JOUEURRG_SELECT_COLS = [
@@ -159,6 +160,10 @@ export interface JoueurMatchRow {
   SAISON: string;
   POSTE_NOM: string | null;
   PARTICIPATION_TYPE: 'titulaire' | 'remplacant';
+  /** 1 when the home club is the single 1st (provisional or final) of its group in an eliminatory tour, 0 otherwise. */
+  DOM_QUALIFIE: number;
+  /** Same as DOM_QUALIFIE for the away club. */
+  EXT_QUALIFIE: number;
   events: JoueurMatchEvent[];
 }
 
@@ -1027,6 +1032,8 @@ export async function getJoueurMatchesForSeason(
     SAISON: string;
     POSTE_NOM: string | null;
     PARTICIPATION_TYPE: 'titulaire' | 'remplacant';
+    DOM_QUALIFIE: number;
+    EXT_QUALIFIE: number;
     EVENTS_JSON: string;
   }>(
     `SELECT
@@ -1034,7 +1041,7 @@ export async function getJoueurMatchesForSeason(
        matches.DOMICILE_NOM, matches.EXTERIEUR_NOM,
        matches.BUTDOM, matches.BUTEXT, matches.TABDOM, matches.TABEXT, matches.ETAT,
        matches.TOUR_NOM, matches.COMPET_NOM, matches.COCLEUNIK, matches.SAISON,
-       matches.POSTE_NOM, matches.PARTICIPATION_TYPE,
+       matches.POSTE_NOM, matches.PARTICIPATION_TYPE, matches.DOM_QUALIFIE, matches.EXT_QUALIFIE,
        COALESCE((
          SELECT json_group_array(json_object('type', evo.etype, 'minute', evo.minute, 'periode', evo.periode))
          FROM (
@@ -1087,7 +1094,9 @@ export async function getJoueurMatchesForSeason(
          COALESCE(co.COCLEUNIK, 0) AS COCLEUNIK,
          COALESCE(r.SAISON, '') AS SAISON,
          COALESCE(p.POS_NOM, '') AS POSTE_NOM,
-         'titulaire' AS PARTICIPATION_TYPE
+         'titulaire' AS PARTICIPATION_TYPE,
+         ${qualifiedSideSql('r.TUCLEUNIK', 'r.DOMICILE')} AS DOM_QUALIFIE,
+         ${qualifiedSideSql('r.TUCLEUNIK', 'r.EXTERIEUR')} AS EXT_QUALIFIE
        FROM RENCO r
        INNER JOIN MATCH m ON m.RECLEUNIK = r.RECLEUNIK
        INNER JOIN EQUIPE e ON e.MACLEUNIK = m.MACLEUNIK
@@ -1118,7 +1127,9 @@ export async function getJoueurMatchesForSeason(
          COALESCE(co.COCLEUNIK, 0) AS COCLEUNIK,
          COALESCE(r.SAISON, '') AS SAISON,
          '' AS POSTE_NOM,
-         'remplacant' AS PARTICIPATION_TYPE
+         'remplacant' AS PARTICIPATION_TYPE,
+         ${qualifiedSideSql('r.TUCLEUNIK', 'r.DOMICILE')} AS DOM_QUALIFIE,
+         ${qualifiedSideSql('r.TUCLEUNIK', 'r.EXTERIEUR')} AS EXT_QUALIFIE
        FROM RENCO r
        INNER JOIN MATCH m ON m.RECLEUNIK = r.RECLEUNIK
        INNER JOIN EVENT ev ON ev.MACLEUNIK = m.MACLEUNIK

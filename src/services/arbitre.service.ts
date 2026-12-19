@@ -5,6 +5,7 @@ import { requireBodyObject, requireText, requireUpperCaseCode, toText } from '..
 import { AppError } from '../types';
 import { officialMatchSql, playedMatchSql } from '../lib/supportedMatches';
 import { getSupportedClubIdFromEnv } from '../lib/supportedClub';
+import { qualifiedSideSql } from '../lib/qualifiedSide';
 import { joueurPresentSql } from './stats/joueur/joueurPresent';
 
 /** Generates IDARBITRE (MAX + 1, 4 digits) when missing, then checks the required fields. */
@@ -147,6 +148,10 @@ export interface ArbitreMatchRow {
   COMPET_NOM: string;
   COCLEUNIK: number;
   SAISON: string;
+  /** 1 when the home club is the single 1st (provisional or final) of its group in an eliminatory tour, 0 otherwise. */
+  DOM_QUALIFIE: number;
+  /** Same as DOM_QUALIFIE for the away club. */
+  EXT_QUALIFIE: number;
 }
 
 /**
@@ -173,7 +178,9 @@ export async function getArbitreMatches(arbitreId: string): Promise<ArbitreMatch
        COALESCE(tour.NOM, '') AS TOUR_NOM,
        COALESCE(co.NOM, '') AS COMPET_NOM,
        COALESCE(co.COCLEUNIK, 0) AS COCLEUNIK,
-       COALESCE(r.SAISON, '') AS SAISON
+       COALESCE(r.SAISON, '') AS SAISON,
+       ${qualifiedSideSql('r.TUCLEUNIK', 'r.DOMICILE')} AS DOM_QUALIFIE,
+       ${qualifiedSideSql('r.TUCLEUNIK', 'r.EXTERIEUR')} AS EXT_QUALIFIE
      FROM RENCO r
      LEFT JOIN TOUR tour ON tour.TUCLEUNIK = r.TUCLEUNIK
      LEFT JOIN COMPET co ON co.COCLEUNIK = tour.COCLEUNIK

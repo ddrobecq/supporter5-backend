@@ -3,6 +3,7 @@ import { cached } from '../lib/statsCache';
 import { parseFlag, parseHexColor, parseIntStrict, requireBodyObject, requireMaxLength, requirePositiveInt, requireText, requireUpperCaseCode, toText as normalizeText } from '../lib/coerce';
 import { buildCircCompletResolver } from '../lib/circComplet';
 import { createLatestTerrainNameResolver } from '../lib/supportedMatches';
+import { qualifiedSideSql } from '../lib/qualifiedSide';
 import db, { dbAll, dbGet, dbRun, runInTransaction } from '../config/database';
 import { foldSearchWords, levenshteinDistance, normalizeSearchText, rankSuggestions } from '../lib/searchUtils';
 import { normalizeDayDate } from '../lib/dates';
@@ -66,6 +67,10 @@ export interface ClubMatchRow {
   TABDOM: number;
   TABEXT: number;
   ETAT: number;
+  /** 1 when the home club is the single 1st (provisional or final) of its group in an eliminatory tour, 0 otherwise. */
+  DOM_QUALIFIE: number;
+  /** Same as DOM_QUALIFIE for the away club. */
+  EXT_QUALIFIE: number;
 }
 
 export interface ClubPalmareRow {
@@ -482,6 +487,8 @@ export async function getClubMatchesById(id: string): Promise<ClubMatchRow[]> {
        COALESCE(r.TABDOM, 0) AS TABDOM,
        COALESCE(r.TABEXT, 0) AS TABEXT,
        COALESCE(r.ETAT, 0) AS ETAT,
+       ${qualifiedSideSql('r.TUCLEUNIK', 'r.DOMICILE')} AS DOM_QUALIFIE,
+       ${qualifiedSideSql('r.TUCLEUNIK', 'r.EXTERIEUR')} AS EXT_QUALIFIE,
        t.COCLEUNIK,
        COALESCE(c.CIRC, '') AS CIRC,
        COALESCE(t.NOM, '') AS TOUR_NOM,
@@ -526,6 +533,8 @@ export async function getClubMatchesById(id: string): Promise<ClubMatchRow[]> {
     TABDOM: Number(row.TABDOM ?? 0),
     TABEXT: Number(row.TABEXT ?? 0),
     ETAT: Number(row.ETAT ?? 0),
+    DOM_QUALIFIE: Number(row.DOM_QUALIFIE ?? 0),
+    EXT_QUALIFIE: Number(row.EXT_QUALIFIE ?? 0),
   }));
 }
 

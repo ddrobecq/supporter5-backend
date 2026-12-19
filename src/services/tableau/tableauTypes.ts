@@ -34,6 +34,8 @@ export interface RawTour {
   final: boolean
   nbMatch: number
   type: 1 | 2
+  /** TOURDEF.ALLER_RETOUR: a knockout tie needs two played legs to be completed. Single leg when absent. */
+  allerRetour?: boolean
   part: RawParticip[]
   qualif: RawQualif[]
   matches: RawMatch[]
