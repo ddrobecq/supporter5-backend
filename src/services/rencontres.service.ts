@@ -165,6 +165,7 @@ interface TourDefRules {
   TDCalculDiffBut: number;
   TDTYPETOUR: number;
   FIN_PROLONG: number;
+  FIN_TPS_REG: number;
 }
 
 type SortDirection = '+' | '-';
@@ -800,7 +801,8 @@ function readTourDefRulesByTourId(tourId: number): TourDefRules {
       td."CLASS_GAD",
       td."TDCalculDiffBut",
       td."TDTYPETOUR",
-      td."FIN_PROLONG"
+      td."FIN_PROLONG",
+      td."FIN_TPS_REG"
      FROM "TOUR" t
      JOIN "TOURDEF" td ON td."TDCLEUNIK" = t."TDCLEUNIK"
      WHERE t."TUCLEUNIK" = ?
@@ -828,6 +830,7 @@ function readTourDefRulesByTourId(tourId: number): TourDefRules {
     TDCalculDiffBut: toInt(row.TDCalculDiffBut, 1),
     TDTYPETOUR: toInt(row.TDTYPETOUR, 1),
     FIN_PROLONG: toInt(row.FIN_PROLONG, 0),
+    FIN_TPS_REG: toInt(row.FIN_TPS_REG, 0),
   };
 }
 
@@ -1123,15 +1126,21 @@ function determineOutcome(row: RencontresRow): MatchOutcome {
   return 'draw';
 }
 
-/** FIN_PROLONG = 3 (tirs au but) : en poule, un nul departage aux TaB compte comme victoire / defaite. */
+/**
+ * FIN_PROLONG = 3 (tirs au but apres prolongation) ou FIN_TPS_REG = 5 (tirs au but des la fin du temps reglementaire) :
+ * en poule, un nul departage aux TaB compte comme victoire / defaite.
+ */
 const FIN_PROLONG_PENALTIES = 3;
+const FIN_TPS_REG_PENALTIES = 5;
 
 /** Resultat retenu pour le classement d'un groupe (points, V/N/D, confrontations directes). */
 function determineStandingsOutcome(row: RencontresRow, rules: TourDefRules): MatchOutcome {
   const outcome = determineOutcome(row);
   const adminDecision = toInt(row['READMIN'] ?? 0);
   if (outcome !== 'draw' || (adminDecision >= 1 && adminDecision <= 4)) return outcome;
-  if (toInt(rules.TDTYPETOUR, 1) !== 1 || toInt(rules.FIN_PROLONG) !== FIN_PROLONG_PENALTIES) return outcome;
+  const penaltiesDecide =
+    toInt(rules.FIN_PROLONG) === FIN_PROLONG_PENALTIES || toInt(rules.FIN_TPS_REG) === FIN_TPS_REG_PENALTIES;
+  if (toInt(rules.TDTYPETOUR, 1) !== 1 || !penaltiesDecide) return outcome;
   if (row.TABDOM === row.TABEXT) return outcome;
   return row.TABDOM > row.TABEXT ? 'dom-win' : 'ext-win';
 }
