@@ -1,4 +1,5 @@
 import { dbAll } from '../config/database';
+import { finishedMatchSql } from '../lib/finishedMatch';
 
 /** Winner of an awarded final round: participant ranked 1st (one per group, several final rounds possible). */
 export interface PalmaresWinner {
@@ -51,7 +52,8 @@ function todayInParis(): string {
 /**
  * Single palmares computation shared by events and clubs.
  * - final rounds: TOUR with TU_FINAL = 1 (several per competition allowed);
- * - a final round is awarded when all its matches are played or cancelled (ETAT 3/4) and at least one is played;
+ * - a final round is awarded when all its matches are finished (finishedMatchSql: ETAT 3, or ETAT 4 decided by
+ *   READMIN 1..4) or ignored (ETAT 4 without decision), and at least one is finished;
  * - winners: PARTICIP ranked 1st (PAClassement = 1) of each awarded final round, one per group;
  * - only past competitions: final date (latest match date of the final rounds) strictly before today.
  * Sorted by final date DESC.
@@ -77,7 +79,7 @@ export async function fetchPalmaresTitles(filter: PalmaresFilter): Promise<Palma
            NULLIF(SUBSTR(COALESCE(t.DATE_DEBUT, ''), 1, 10), '')
          ) AS LAST_DATE,
          CASE
-           WHEN SUM(CASE WHEN COALESCE(r.ETAT, 0) = 3 THEN 1 ELSE 0 END) > 0
+           WHEN SUM(CASE WHEN ${finishedMatchSql('r.')} THEN 1 ELSE 0 END) > 0
             AND SUM(CASE WHEN r.RECLEUNIK IS NOT NULL AND COALESCE(r.ETAT, 0) NOT IN (3, 4) THEN 1 ELSE 0 END) = 0
            THEN 1 ELSE 0
          END AS AWARDED

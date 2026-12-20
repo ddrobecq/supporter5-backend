@@ -14,6 +14,8 @@ import { buildCircCompletResolver, type CircCompletSourceRow } from '../lib/circ
 import { OWN_GOAL_PLAYER_CODE } from '../lib/matchEvents';
 import { recomputeTourDates } from '../lib/tourDates';
 import { qualifiedSideSql } from '../lib/qualifiedSide';
+import { finishedMatchSql } from '../lib/finishedMatch';
+import { determineMatchOutcome, isAdminDecision, isCountedMatch, penaltiesAllowed, teamResult, type MatchOutcome, type TeamResult } from '../lib/matchOutcome';
 
 export interface CalendarMatchRow {
   RECLEUNIK: string | number;
@@ -205,8 +207,7 @@ interface ParticipantStats {
   PARatio: number;
 }
 
-type MatchOutcome = 'dom-win' | 'ext-win' | 'draw' | 'both-loss';
-type TeamOutcome = 'V' | 'N' | 'D';
+type TeamOutcome = TeamResult;
 type TeamSide = 'dom' | 'ext';
 
 function normalizeOptionalText(value: unknown): string | null {
@@ -367,6 +368,8 @@ function resolveProgrammedClubIdFromSource(sourceValue: string): string | null {
   return resolved[0];
 }
 
+const FINISHED_MATCH_SQL = finishedMatchSql();
+
 export function isTourCompleted(tourId: number): boolean {
   if (!Number.isInteger(tourId) || tourId <= 0) {
     return false;
@@ -387,7 +390,7 @@ export function isTourCompleted(tourId: number): boolean {
   const counters = cachedStatement(
     `SELECT
        COUNT(*) AS "TOTAL",
-       SUM(CASE WHEN COALESCE("ETAT", 0) = 3 THEN 1 ELSE 0 END) AS "DONE"
+       SUM(CASE WHEN ${FINISHED_MATCH_SQL} THEN 1 ELSE 0 END) AS "DONE"
      FROM "RENCO"
      WHERE "TUCLEUNIK" = ?`,
   ).get(tourId) as Record<string, unknown> | undefined;
@@ -479,7 +482,7 @@ function isEliminatoireSourceDuelCompleted(
   const counters = cachedStatement(
     `SELECT
        COUNT(*) AS "TOTAL",
-       SUM(CASE WHEN COALESCE("ETAT", 0) = 3 THEN 1 ELSE 0 END) AS "DONE",
+       SUM(CASE WHEN ${FINISHED_MATCH_SQL} THEN 1 ELSE 0 END) AS "DONE",
        SUM(CASE WHEN COALESCE("ETAT", 0) NOT IN (3, 4) THEN 1 ELSE 0 END) AS "PENDING"
      FROM "RENCO"
      WHERE "TUCLEUNIK" = ?
@@ -1118,50 +1121,16 @@ function clearEliminatoireGroupForMatchIfUnused(
 }
 
 function shouldCountMatch(row: RencontresRow): boolean {
-  const readmin = toInt(row['READMIN'] ?? 0);
-  if (readmin >= 1 && readmin <= 4) {
-    return true;
-  }
-  const etat = toInt(row.ETAT, 0);
-  return etat === 2 || etat === 3;
+  return isCountedMatch(toInt(row.ETAT, 0), row.READMIN);
 }
 
-function determineOutcome(row: RencontresRow): MatchOutcome {
-  const adminDecision = toInt(row['READMIN'] ?? 0);
-  if (adminDecision === 1) return 'dom-win';
-  if (adminDecision === 2) return 'ext-win';
-  if (adminDecision === 3) return 'draw';
-  if (adminDecision === 4) return 'both-loss';
-
-  if (row.BUTDOM > row.BUTEXT) return 'dom-win';
-  if (row.BUTDOM < row.BUTEXT) return 'ext-win';
-  return 'draw';
-}
-
-/**
- * FIN_PROLONG = 3 (tirs au but apres prolongation) ou FIN_TPS_REG = 5 (tirs au but des la fin du temps reglementaire) :
- * un nul departage aux TaB compte comme victoire / defaite, quel que soit le type de tour (poule ou eliminatoire).
- */
-const FIN_PROLONG_PENALTIES = 3;
-const FIN_TPS_REG_PENALTIES = 5;
-
-/** Resultat retenu pour le classement d'un groupe (points, V/N/D, confrontations directes). */
+/** Resultat retenu pour le classement d'un groupe (points, V/N/D, confrontations directes) : regle unique de lib/matchOutcome. */
 function determineStandingsOutcome(row: RencontresRow, rules: TourDefRules): MatchOutcome {
-  const outcome = determineOutcome(row);
-  const adminDecision = toInt(row['READMIN'] ?? 0);
-  if (outcome !== 'draw' || (adminDecision >= 1 && adminDecision <= 4)) return outcome;
-  const penaltiesDecide =
-    toInt(rules.FIN_PROLONG) === FIN_PROLONG_PENALTIES || toInt(rules.FIN_TPS_REG) === FIN_TPS_REG_PENALTIES;
-  if (!penaltiesDecide) return outcome;
-  if (row.TABDOM === row.TABEXT) return outcome;
-  return row.TABDOM > row.TABEXT ? 'dom-win' : 'ext-win';
+  return determineMatchOutcome(row, penaltiesAllowed(toInt(rules.FIN_PROLONG), toInt(rules.FIN_TPS_REG)));
 }
 
 function resolveTeamOutcome(side: TeamSide, outcome: MatchOutcome): TeamOutcome {
-  if (outcome === 'both-loss') return 'D';
-  if (outcome === 'draw') return 'N';
-  if (outcome === 'dom-win') return side === 'dom' ? 'V' : 'D';
-  return side === 'ext' ? 'V' : 'D';
+  return teamResult(outcome, side === 'dom');
 }
 
 function createEmptyParticipantStats(clubId: string): ParticipantStats {
@@ -1208,12 +1177,15 @@ function resolveBonusValueForOutcome(rules: TourDefRules, outcome: TeamOutcome):
   return rules.VALEUR_BONUS_D;
 }
 
+/** Bonus offensif du match ; aucun bonus pour une rencontre tranchee par decision administrative (READMIN 1..4). */
 function resolveMatchBonus(
   rules: TourDefRules,
   outcome: TeamOutcome,
   butsPour: number,
   butsContre: number,
+  readmin: number | null,
 ): number {
+  if (isAdminDecision(readmin)) return 0;
   const bonusType = toInt(rules.BONUS_TYPE, 1);
   const bonusBase = resolveBonusValueForOutcome(rules, outcome);
   const threshold = toNum(rules.BONUS_NB_BUT, 0);
@@ -1270,7 +1242,7 @@ function applyMatchToParticipant(
   stats.PANbTaBC += tabContre;
 
   const points = resolvePointsForOutcome(rules, side, teamOutcome);
-  const bonus = resolveMatchBonus(rules, teamOutcome, butsPour, butsContre);
+  const bonus = resolveMatchBonus(rules, teamOutcome, butsPour, butsContre, row.READMIN);
 
   stats.PANbPoints += points + bonus;
   stats.PABonus += bonus;
@@ -1330,9 +1302,9 @@ function buildHeadToHeadContext(matchRows: RencontresRow[], rules: TourDefRules)
       home: row.DOMICILE,
       away: row.EXTERIEUR,
       homePoints: resolvePointsForOutcome(rules, 'dom', homeOutcome)
-        + resolveMatchBonus(rules, homeOutcome, row.BUTDOM, row.BUTEXT),
+        + resolveMatchBonus(rules, homeOutcome, row.BUTDOM, row.BUTEXT, row.READMIN),
       awayPoints: resolvePointsForOutcome(rules, 'ext', awayOutcome)
-        + resolveMatchBonus(rules, awayOutcome, row.BUTEXT, row.BUTDOM),
+        + resolveMatchBonus(rules, awayOutcome, row.BUTEXT, row.BUTDOM, row.READMIN),
       homeGoals: row.BUTDOM,
       awayGoals: row.BUTEXT,
     });
@@ -2031,6 +2003,9 @@ async function createWithImpact(body: Record<string, unknown>): Promise<Record<s
       insertedRow.PAEXTSource ?? '',
     );
 
+    // Ranks first, so the propagation never reads ranks that predate the new match; recomputed again
+    // because the propagation may have resolved the programmed sides of the new match.
+    recomputeAllGroupsForTour(insertedRow.TUCLEUNIK);
     propagateProgrammedParticipantsAndMatches();
     recomputeAllGroupsForTour(insertedRow.TUCLEUNIK);
     recomputeTourDates([insertedRow.TUCLEUNIK]);
@@ -2120,8 +2095,8 @@ async function removeWithImpact(id: string | number): Promise<boolean> {
       row.PADOMSource ?? '',
       row.PAEXTSource ?? '',
     );
-    propagateProgrammedParticipantsAndMatches();
     recomputeAllGroupsForTour(row.TUCLEUNIK);
+    propagateProgrammedParticipantsAndMatches();
     recomputeTourDates([row.TUCLEUNIK]);
     recomputeSupportedClubPlayerStatsForSeasons([statsSeason]);
     return true;
@@ -2233,8 +2208,8 @@ export async function importRencontresForTour(
       );
     });
 
-    propagateProgrammedParticipantsAndMatches();
     recomputeAllGroupsForTour(tourId);
+    propagateProgrammedParticipantsAndMatches();
     recomputeTourDates([tourId]);
   });
 
@@ -3213,8 +3188,8 @@ function ensureMatchRowForRencontre(recleunik: number): { macleunik: number } {
   if (!rencoExists) throw new AppError(404, 'Rencontre introuvable.');
 
   const inserted = db.prepare(
-    `INSERT INTO "MATCH" ("RECLEUNIK", "NBSPECT", "CALCULE", "EXTRATIME", "PENALTY", "CLIMAT", "TV", "PELOUSE", "MADUREE")
-     VALUES (?, 0, 1, 0, 0, 0, 0, 0, 90)`,
+    `INSERT INTO "MATCH" ("RECLEUNIK", "NBSPECT", "EXTRATIME", "PENALTY", "CLIMAT", "TV", "PELOUSE", "MADUREE")
+     VALUES (?, 0, 0, 0, 0, 0, 0, 90)`,
   ).run(recleunik);
 
   return {

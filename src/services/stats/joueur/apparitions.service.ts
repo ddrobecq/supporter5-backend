@@ -1,5 +1,6 @@
 import { dbAll } from '../../../config/database';
 import { officialMatchWithScopeJoinsSql, playedMatchSql } from '../../../lib/supportedMatches';
+import { teamResultSql } from '../../../lib/matchOutcome';
 import { scopeFilterClause, scopeFilterJoins } from '../../../lib/matchScopeFilter';
 import { getSupportedClubIdFromEnv } from '../../../lib/supportedClub';
 import { joueurPresentSql } from './joueurPresent';
@@ -877,19 +878,18 @@ export interface PerformanceRow {
   EN_CLUB: number;
 }
 
+/** Outcome of the supported club from the shared rule (lib/matchOutcome), computed in official_matches.RESULTAT. */
 function performanceCondition(metric: PerformanceMetric): string {
-  const supportedGoals = 'CASE WHEN om.DOMICILE = ? THEN om.BUTDOM ELSE om.BUTEXT END';
-  const opponentGoals = 'CASE WHEN om.DOMICILE = ? THEN om.BUTEXT ELSE om.BUTDOM END';
-  if (metric === 'nuls') return `${supportedGoals} = ${opponentGoals}`;
-  if (metric === 'defaites') return `${supportedGoals} < ${opponentGoals}`;
-  return `${supportedGoals} > ${opponentGoals}`;
+  if (metric === 'nuls') return "om.RESULTAT = 'N'";
+  if (metric === 'defaites') return "om.RESULTAT = 'D'";
+  return "om.RESULTAT = 'V'";
 }
 
 export async function getPerformances(metric: PerformanceMetric = 'victoires', scope?: number | null): Promise<PerformanceRow[]> {
   const supportedClubId = getSupportedClubIdFromEnv();
   return dbAll<PerformanceRow>(
     `WITH official_matches AS (
-      SELECT m.MACLEUNIK, re.DOMICILE, re.BUTDOM, re.BUTEXT
+      SELECT m.MACLEUNIK, ${teamResultSql('re', 're.DOMICILE = ?')} AS RESULTAT
       FROM MATCH m
       INNER JOIN RENCO re ON re.RECLEUNIK = m.RECLEUNIK
       ${scopeFilterJoins('re')}
@@ -924,6 +924,6 @@ export async function getPerformances(metric: PerformanceMetric = 'victoires', s
     INNER JOIN JOUEURRG jr ON jr.IDJOUEUR = pr.IDJOUEUR
     WHERE pr.RESULTATS > 0 AND pr.MATCHES >= 10
     ORDER BY pr.RESULTATS DESC, jr.NOM ASC, jr.PRENOM ASC`,
-    [supportedClubId, supportedClubId, ...(scope != null ? [scope] : []), supportedClubId, supportedClubId],
+    [supportedClubId, supportedClubId, supportedClubId, ...(scope != null ? [scope] : [])],
   );
 }

@@ -8,6 +8,8 @@ export interface RawMatch {
   td: number | null
   te: number | null
   etat: number
+  /** RENCO.READMIN: 1..4 on an ETAT 4 match = not played but decided by the administration (finished). */
+  readmin?: number
 }
 
 export interface RawParticip {

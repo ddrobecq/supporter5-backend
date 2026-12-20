@@ -1,4 +1,5 @@
 import type { LoadedTour, Tie } from './tableauTypes'
+import { isFinished } from './tableauTies'
 
 export interface TieLine {
   clubId: string
@@ -155,7 +156,7 @@ export function buildTreeStage(run: LoadedTour[], ctx: TreeContext): TreeStage {
   const lostByLevel: { tour: LoadedTour; ties: Tie[] }[] = []
   for (let lv = 0; lv < L; lv++) {
     const next = rounds[lv + 1]
-    const nextComplete = next.nbMatch > 0 && next.matches.filter((m) => m.etat === 3).length >= next.nbMatch
+    const nextComplete = next.nbMatch > 0 && next.matches.filter(isFinished).length >= next.nbMatch
     const lost = rounds[lv].ties.filter((t) => !used[lv].has(t.key))
     if (lost.length > 0) lostByLevel.push({ tour: rounds[lv], ties: lost })
     for (const t of lost) {

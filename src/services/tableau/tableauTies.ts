@@ -6,25 +6,36 @@ function pairKey(x: string, y: string): string {
   return x < y ? `${x}|${y}` : `${y}|${x}`
 }
 
+/** ETAT 4 match decided by the administration (READMIN 1..4): not played, but finished. */
+function isDecided(m: RawMatch): boolean {
+  return m.etat === 4 && (m.readmin ?? 0) >= 1 && (m.readmin ?? 0) <= 4
+}
+
+/** Played (ETAT 3) or decided by the administration. */
+export function isFinished(m: RawMatch): boolean {
+  return m.etat === 3 || isDecided(m)
+}
+
 /**
  * Same rule as the PASource propagation (isEliminatoireSourceDuelCompleted): every match of the tie
- * finished (ETAT 3, ETAT 4 already excluded) and at least one played leg, two for a two-legged tie.
+ * finished (ignored ETAT 4 already excluded) and at least one finished leg, two for a two-legged tie.
  */
 function isTieCompleted(ms: RawMatch[], allerRetour: boolean): boolean {
-  const played = ms.filter((m) => m.etat === 3).length
-  return played === ms.length && played >= (allerRetour ? 2 : 1)
+  const finished = ms.filter(isFinished).length
+  return finished === ms.length && finished >= (allerRetour ? 2 : 1)
 }
 
 /**
  * Builds the ties of a knockout tour. Ties come from PARTICIP groups of exactly two clubs
  * (qualified club = stored PAClassement 1, never recomputed, only once the tie is completed: the rank is
  * provisional before that); pairs that only have matches are listed too, without winner.
- * ETAT 4 matches are ignored entirely.
+ * ETAT 4 matches are ignored entirely, unless decided by the administration (READMIN 1..4): they then
+ * count as finished legs, without score.
  */
 export function buildTies(tour: RawTour): Tie[] {
   const byPair = new Map<string, RawMatch[]>()
   for (const m of [...tour.matches].sort((x, y) => x.date.localeCompare(y.date))) {
-    if (m.etat === 4) continue
+    if (m.etat === 4 && !isDecided(m)) continue
     const k = pairKey(m.d, m.e)
     const list = byPair.get(k)
     if (list) list.push(m)
@@ -85,7 +96,7 @@ export function buildTies(tour: RawTour): Tie[] {
       agg,
       tab,
       played: played.length > 0,
-      complete: ms.length > 0 && played.length === ms.length,
+      complete: ms.length > 0 && ms.every(isFinished),
       grouped: groupe !== '',
       lastRencontreId: lastMatch ? lastMatch.id : null,
       date: lastMatch ? lastMatch.date : NO_DATE,

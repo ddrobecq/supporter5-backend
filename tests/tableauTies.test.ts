@@ -105,3 +105,14 @@ test('provisional PAClassement 1 is not a winner until the tie is completed', ()
   const [done] = buildTies({ ...tour(3, 1, [match('A', 'B', '2024-09-01', 1, 0), match('B', 'A', '2024-09-08', 0, 0)], parts), allerRetour: true })
   assert.equal(done.winner, 'A')
 })
+
+test('ETAT 4 leg decided by the administration finishes the tie, undecided ETAT 4 is ignored', () => {
+  const parts = [part('A', 'Match 01', 1), part('B', 'Match 01', 2)]
+  const legs = [match('A', 'B', '2024-09-01', 1, 0), match('B', 'A', '2024-09-08', 0, 0, { etat: 4, readmin: 2 })]
+  const [decided] = buildTies({ ...tour(1, 1, legs, parts), allerRetour: true })
+  assert.equal(decided.complete, true)
+  assert.equal(decided.winner, 'A')
+  assert.equal(decided.agg.A, 1)
+  const undecided = [match('A', 'B', '2024-09-01', 1, 0), match('B', 'A', '2024-09-08', 0, 0, { etat: 4 })]
+  assert.equal(buildTies({ ...tour(2, 1, undecided, parts), allerRetour: true })[0].winner, null)
+})

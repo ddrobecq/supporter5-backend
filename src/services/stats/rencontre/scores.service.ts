@@ -2,6 +2,7 @@ import { dbAll } from '../../../config/database';
 import { buildCircCompletResolver } from '../../../lib/circComplet';
 import { createLatestTerrainNameResolver, mapSupportedMatchRow, supportedMatchesSql, type SupportedMatchQueryRow } from '../../../lib/supportedMatches';
 import { getSupportedClubIdFromEnv } from '../../../lib/supportedClub';
+import { teamResultSql } from '../../../lib/matchOutcome';
 
 export type ScoreMetric = 'victoires' | 'defaites' | 'prolifiques';
 
@@ -28,9 +29,10 @@ type ScoreQueryRow = SupportedMatchQueryRow & {
   TOTAL_BUTS: number;
 };
 
+/** Wins / losses follow the shared outcome rule (RESULTAT, lib/matchOutcome), ranked by goal margin. */
 const METRIC_FILTERS: Record<ScoreMetric, string> = {
-  victoires: 'ECART > 0',
-  defaites: 'ECART < 0',
+  victoires: "RESULTAT = 'V' AND ECART > 0",
+  defaites: "RESULTAT = 'D' AND ECART < 0",
   prolifiques: 'TOTAL_BUTS > 0',
 };
 
@@ -53,6 +55,7 @@ export async function getScores(metric: ScoreMetric, scope?: number | null): Pro
           `CASE WHEN r.DOMICILE = ? THEN COALESCE(r.BUTDOM, 0) - COALESCE(r.BUTEXT, 0)
              ELSE COALESCE(r.BUTEXT, 0) - COALESCE(r.BUTDOM, 0) END AS ECART`,
           'COALESCE(r.BUTDOM, 0) + COALESCE(r.BUTEXT, 0) AS TOTAL_BUTS',
+          `${teamResultSql('r', 'r.DOMICILE = ?')} AS RESULTAT`,
         ],
         matchJoin: 'LEFT',
         scope,
@@ -61,7 +64,7 @@ export async function getScores(metric: ScoreMetric, scope?: number | null): Pro
     SELECT * FROM rencontres
     WHERE ${METRIC_FILTERS[metric]}
     ORDER BY ${METRIC_ORDERS[metric]}, DATE DESC`,
-    [supportedClubId, supportedClubId, supportedClubId, ...(scope != null ? [scope] : [])],
+    [supportedClubId, supportedClubId, supportedClubId, supportedClubId, ...(scope != null ? [scope] : [])],
   );
 
   const context = { supportedClubId, circ: await buildCircCompletResolver(rows), latestTerrainName: createLatestTerrainNameResolver() };

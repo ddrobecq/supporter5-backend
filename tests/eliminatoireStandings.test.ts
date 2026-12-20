@@ -137,3 +137,69 @@ test('single-leg tie with a replay in progress: provisional leader, PASource not
   const pending = db.prepare('SELECT IDCLUB FROM PARTICIP WHERE TUCLEUNIK = 41').get() as { IDCLUB: string }
   assert.equal(pending.IDCLUB, '')
 })
+
+test('ETAT 4 match decided by the administration completes the duel, ETAT 4 without decision does not', () => {
+  addEliminatoireTour(60, 0)
+  addParticipant(60, 'Match 01', 'M')
+  addParticipant(60, 'Match 01', 'N')
+  addMatch(6001, 60, 'M', 'N', [0, 0, 0, 0], 4)
+  addEliminatoireTour(61, 0)
+  addParticipant(61, 'Match 01', '', '60,Match 01,1')
+
+  recomputeTourStandings(60)
+  assert.equal((db.prepare('SELECT IDCLUB FROM PARTICIP WHERE TUCLEUNIK = 61').get() as { IDCLUB: string }).IDCLUB, '')
+
+  db.prepare('UPDATE RENCO SET READMIN = 2 WHERE RECLEUNIK = 6001').run()
+  recomputeTourStandings(60)
+
+  assert.equal(participant(60, 'N').PAClassement, 1)
+  assert.equal((db.prepare('SELECT IDCLUB FROM PARTICIP WHERE TUCLEUNIK = 61').get() as { IDCLUB: string }).IDCLUB, 'N')
+})
+
+test('a resolved downstream match never moves when the upstream result changes', () => {
+  addEliminatoireTour(50, 0)
+  addParticipant(50, 'Match 01', 'J')
+  addParticipant(50, 'Match 01', 'K')
+  addMatch(5001, 50, 'J', 'K', [1, 0, 0, 0], 3)
+  addEliminatoireTour(51, 0)
+  addParticipant(51, 'Match 01', '', '50,Match 01,1')
+  addParticipant(51, 'Match 01', 'L')
+  db.prepare(
+    `INSERT INTO RENCO VALUES (5101, '', 'L', '2027-01-10', 0, 0, 0, 0, NULL, 5, 51, '', '2026-2027', 0, '', '50,Match 01,1', '')`,
+  ).run()
+
+  recomputeTourStandings(50)
+  const downstream = () => ({
+    participant: (db.prepare("SELECT IDCLUB FROM PARTICIP WHERE TUCLEUNIK = 51 AND PASource <> ''").get() as { IDCLUB: string }).IDCLUB,
+    match: { ...(db.prepare('SELECT DOMICILE, EXTERIEUR, ETAT FROM RENCO WHERE RECLEUNIK = 5101').get() as object) },
+  })
+  assert.deepEqual(downstream(), { participant: 'J', match: { DOMICILE: 'J', EXTERIEUR: 'L', ETAT: 1 } })
+
+  db.prepare('UPDATE RENCO SET BUTDOM = 0, BUTEXT = 2 WHERE RECLEUNIK = 5001').run()
+  recomputeTourStandings(50)
+
+  assert.equal(participant(50, 'K').PAClassement, 1)
+  assert.deepEqual(downstream(), { participant: 'J', match: { DOMICILE: 'J', EXTERIEUR: 'L', ETAT: 1 } })
+})
+
+test('READMIN decides the outcome, scores stay recorded, no goal bonus', () => {
+  // League TourDef: 3/1/0 points, bonus of 1 when scoring at least 3 goals (BONUS_TYPE 2).
+  db.prepare(`INSERT INTO TOURDEF VALUES (70, 3, 3, 1, 1, 0, 0, 2, 3, 1, 1, 1, ?, 2, 1, 1, 0, 0, 0)`)
+    .run('-Points\tPANbPoints')
+  db.prepare('INSERT INTO TOUR VALUES (70, 70, 0)').run()
+  addParticipant(70, '', 'O')
+  addParticipant(70, '', 'P')
+  addParticipant(70, '', 'Q')
+  addMatch(7001, 70, 'O', 'P', [3, 0, 0, 0], 3)
+  db.prepare('UPDATE RENCO SET READMIN = 2 WHERE RECLEUNIK = 7001').run()
+  addMatch(7002, 70, 'Q', 'P', [4, 1, 0, 0], 3)
+
+  recomputeTourStandings(70)
+
+  const stats = (club: string) => db.prepare(
+    'SELECT PANbV, PANbDD, PANbVE, PANbBP, PANbBC, PABonus, PANbPoints FROM PARTICIP WHERE TUCLEUNIK = 70 AND IDCLUB = ?',
+  ).get(club) as Record<string, number>
+  assert.deepEqual({ ...stats('O') }, { PANbV: 0, PANbDD: 1, PANbVE: 0, PANbBP: 3, PANbBC: 0, PABonus: 0, PANbPoints: 0 })
+  assert.deepEqual({ ...stats('P') }, { PANbV: 1, PANbDD: 0, PANbVE: 1, PANbBP: 1, PANbBC: 7, PABonus: 0, PANbPoints: 3 })
+  assert.deepEqual({ ...stats('Q') }, { PANbV: 1, PANbDD: 0, PANbVE: 0, PANbBP: 4, PANbBC: 1, PABonus: 1, PANbPoints: 4 })
+})

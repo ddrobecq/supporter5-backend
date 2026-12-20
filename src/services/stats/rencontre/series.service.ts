@@ -2,6 +2,7 @@ import { dbAll } from '../../../config/database';
 import { officialMatchWithScopeJoinsSql } from '../../../lib/supportedMatches';
 import { scopeFilterClause, scopeFilterJoins } from '../../../lib/matchScopeFilter';
 import { getSupportedClubIdFromEnv } from '../../../lib/supportedClub';
+import { teamResultSql } from '../../../lib/matchOutcome';
 
 export type RencontreSerieMetric = 'victoires' | 'nuls' | 'defaites' | 'invincibilite' | 'inviolabilite' | 'inefficacite';
 
@@ -14,12 +15,13 @@ export interface RencontreSerieRow {
   EN_COURS: number;
 }
 
+/** Result series follow the shared outcome rule (RESULTAT, lib/matchOutcome); clean sheets / blanks stay goal-based. */
 function serieCondition(metric: RencontreSerieMetric): string {
   switch (metric) {
-    case 'victoires': return 'BUT_POUR > BUT_CONTRE';
-    case 'nuls': return 'BUT_POUR = BUT_CONTRE';
-    case 'defaites': return 'BUT_POUR < BUT_CONTRE';
-    case 'invincibilite': return 'BUT_POUR >= BUT_CONTRE';
+    case 'victoires': return "RESULTAT = 'V'";
+    case 'nuls': return "RESULTAT = 'N'";
+    case 'defaites': return "RESULTAT = 'D'";
+    case 'invincibilite': return "RESULTAT <> 'D'";
     case 'inviolabilite': return 'BUT_CONTRE = 0';
     case 'inefficacite': return 'BUT_POUR = 0';
   }
@@ -36,7 +38,8 @@ export async function getRencontreSeries(metric: RencontreSerieMetric, scope?: n
         r.RECLEUNIK,
         COALESCE(r.DATE, '') AS DATE,
         CASE WHEN r.DOMICILE = ? THEN COALESCE(r.BUTDOM, 0) ELSE COALESCE(r.BUTEXT, 0) END AS BUT_POUR,
-        CASE WHEN r.DOMICILE = ? THEN COALESCE(r.BUTEXT, 0) ELSE COALESCE(r.BUTDOM, 0) END AS BUT_CONTRE
+        CASE WHEN r.DOMICILE = ? THEN COALESCE(r.BUTEXT, 0) ELSE COALESCE(r.BUTDOM, 0) END AS BUT_CONTRE,
+        ${teamResultSql('r', 'r.DOMICILE = ?')} AS RESULTAT
       FROM RENCO r
       ${scopeFilterJoins()}
       WHERE ${officialMatchWithScopeJoinsSql('r')}
@@ -71,6 +74,6 @@ export async function getRencontreSeries(metric: RencontreSerieMetric, scope?: n
     FROM bounded b, last_played lp
     WHERE b.SERIE > 1
     ORDER BY b.SERIE DESC, b.SERIE_FIN DESC`,
-    [supportedClubId, supportedClubId, supportedClubId, supportedClubId, ...(scope != null ? [scope] : [])],
+    [supportedClubId, supportedClubId, supportedClubId, supportedClubId, supportedClubId, ...(scope != null ? [scope] : [])],
   );
 }

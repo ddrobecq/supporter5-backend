@@ -10,7 +10,6 @@ const baseService = createEntityService({
     'IDARBITRE',
     'NBSPECT',
     'HUIS_CLOS',
-    'CALCULE',
     'EXTRATIME',
     'PENALTY',
     'RESUME',

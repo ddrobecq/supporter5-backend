@@ -57,7 +57,8 @@ export async function getCompetitionTableau(id: number): Promise<CompetitionTabl
   )
   const matchRows = await dbAll<MatchRow>(
     `SELECT r.TUCLEUNIK AS tourId, r.RECLEUNIK AS id, r.DOMICILE AS d, r.EXTERIEUR AS e, COALESCE(r.DATE, '') AS date,
-            COALESCE(r.BUTDOM, 0) AS bd, COALESCE(r.BUTEXT, 0) AS be, r.TABDOM AS td, r.TABEXT AS te, COALESCE(r.ETAT, 0) AS etat
+            COALESCE(r.BUTDOM, 0) AS bd, COALESCE(r.BUTEXT, 0) AS be, r.TABDOM AS td, r.TABEXT AS te, COALESCE(r.ETAT, 0) AS etat,
+            COALESCE(r.READMIN, 0) AS readmin
        FROM RENCO r JOIN TOUR t ON t.TUCLEUNIK = r.TUCLEUNIK
       WHERE t.COCLEUNIK = ?
       ORDER BY r.DATE, r.HEURE`,

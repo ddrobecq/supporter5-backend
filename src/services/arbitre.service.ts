@@ -6,6 +6,7 @@ import { AppError } from '../types';
 import { officialMatchSql, playedMatchSql } from '../lib/supportedMatches';
 import { getSupportedClubIdFromEnv } from '../lib/supportedClub';
 import { qualifiedSideSql } from '../lib/qualifiedSide';
+import { teamResultSql } from '../lib/matchOutcome';
 import { joueurPresentSql } from './stats/joueur/joueurPresent';
 
 /** Generates IDARBITRE (MAX + 1, 4 digits) when missing, then checks the required fields. */
@@ -242,8 +243,8 @@ function getSanctionedPlayers(arbitreId: string): Promise<ArbitreStatJoueur[]> {
 
 /**
  * Stats of the referee over the official and played matches he officiated (MATCH.IDARBITRE).
- * Cards: events of his MATCH rows only. Results: one per RENCO involving the supported club, winner decided
- * by READMIN (4 = double defeat), else score, else shoot-out.
+ * Cards: events of his MATCH rows only. Results: one per RENCO involving the supported club, outcome from the
+ * shared rule (lib/matchOutcome).
  */
 export async function getArbitreStats(arbitreId: string): Promise<ArbitreStats> {
   const id = requireText(arbitreId, 'Identifiant arbitre invalide.');
@@ -266,17 +267,7 @@ export async function getArbitreStats(arbitreId: string): Promise<ArbitreStats> 
   const resultats = await dbGet<{ VICTOIRES: number | null; NULS: number | null; DEFAITES: number | null }>(
     `WITH outcomes AS (
        SELECT
-         CASE
-           WHEN COALESCE(r.READMIN, 0) = 4 THEN 'D'
-           WHEN COALESCE(r.READMIN, 0) = 3 THEN 'N'
-           WHEN COALESCE(r.READMIN, 0) IN (1, 2) THEN
-             CASE WHEN (r.READMIN = 1) = (r.DOMICILE = ?) THEN 'V' ELSE 'D' END
-           WHEN COALESCE(r.BUTDOM, 0) <> COALESCE(r.BUTEXT, 0) THEN
-             CASE WHEN (COALESCE(r.BUTDOM, 0) > COALESCE(r.BUTEXT, 0)) = (r.DOMICILE = ?) THEN 'V' ELSE 'D' END
-           WHEN COALESCE(r.TABDOM, 0) <> COALESCE(r.TABEXT, 0) THEN
-             CASE WHEN (COALESCE(r.TABDOM, 0) > COALESCE(r.TABEXT, 0)) = (r.DOMICILE = ?) THEN 'V' ELSE 'D' END
-           ELSE 'N'
-         END AS OUTCOME
+         ${teamResultSql('r', 'r.DOMICILE = ?')} AS OUTCOME
        FROM RENCO r
        WHERE EXISTS (SELECT 1 FROM MATCH m WHERE m.RECLEUNIK = r.RECLEUNIK AND m.IDARBITRE = ?)
          AND ${officialMatchSql('r')}
@@ -288,7 +279,7 @@ export async function getArbitreStats(arbitreId: string): Promise<ArbitreStats> 
        SUM(CASE WHEN OUTCOME = 'N' THEN 1 ELSE 0 END) AS NULS,
        SUM(CASE WHEN OUTCOME = 'D' THEN 1 ELSE 0 END) AS DEFAITES
      FROM outcomes`,
-    [supportedClubId, supportedClubId, supportedClubId, id, supportedClubId, supportedClubId],
+    [supportedClubId, id, supportedClubId, supportedClubId],
   );
 
   const joueursSanctionnes = await getSanctionedPlayers(id);
