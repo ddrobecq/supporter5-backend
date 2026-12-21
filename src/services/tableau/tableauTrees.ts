@@ -145,7 +145,7 @@ export function buildTreeStage(run: LoadedTour[], ctx: TreeContext): TreeStage {
       }
       // Already drawn under another tie (both clubs of ct continue): flagged above, not drawn twice
       if (used[level - 1].has(ct.key)) return
-      node.kids[k] = buildNode(level - 1, ct, [club, ct.a === club ? ct.b : ct.a])
+      node.kids[k] = buildNode(level - 1, ct, [ct.a, ct.b])
     })
     return node
   }

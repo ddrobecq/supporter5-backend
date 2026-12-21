@@ -68,6 +68,19 @@ test('centered bracket rebuilt from IDCLUB', () => {
   assert.equal(root.kids[0]?.kids[0]?.tie.lines[0].clubId, 'A')
 })
 
+test('child tie keeps home club first when away club advances', () => {
+  const run = orderTours([
+    ko(1, QF, '2024-05-01', [['A', 'B', 'B'], ['C', 'D', 'D']]),
+    ko(2, SF, '2024-06-01', [['B', 'D', 'D']]),
+  ])
+  const stage = buildTreeStage(run, ctxOf(run))
+  const root = stage.roots[0]
+  assert.deepEqual(root.tie.lines.map((l) => l.clubId), ['B', 'D'])
+  assert.deepEqual(root.kids[0]?.tie.lines.map((l) => l.clubId), ['A', 'B'])
+  assert.deepEqual(root.kids[1]?.tie.lines.map((l) => l.clubId), ['C', 'D'])
+  assert.equal(root.kids[0]?.tie.lines[1].qualified, true)
+})
+
 test('third place detected by clubs not by name', () => {
   const run = orderTours(fullCup())
   const stage = buildTreeStage(run, ctxOf(run))
