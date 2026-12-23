@@ -153,6 +153,8 @@ export interface TourRencontreRow {
   IDCIRC: string | null;
   ETAT: number;
   TUCLEUNIK: number;
+  /** Competition of the tour; null when the tour is unknown. */
+  COCLEUNIK: number | null;
   SAISON: string;
   READMIN: number;
   COMMENT: string | null;
@@ -785,6 +787,7 @@ async function getTourRencontres(tourId: string | number): Promise<TourRencontre
        "IDCIRC",
        "ETAT",
        "TUCLEUNIK",
+       (SELECT t."COCLEUNIK" FROM "TOUR" t WHERE t."TUCLEUNIK" = "RENCO"."TUCLEUNIK") AS "COCLEUNIK",
        "SAISON",
        "READMIN",
        "COMMENT",
@@ -811,6 +814,7 @@ async function getTourRencontres(tourId: string | number): Promise<TourRencontre
     IDCIRC: row.IDCIRC === null ? null : String(row.IDCIRC ?? '').trim(),
     ETAT: Number(row.ETAT ?? 1) || 1,
     TUCLEUNIK: Number(row.TUCLEUNIK),
+    COCLEUNIK: row.COCLEUNIK == null ? null : Number(row.COCLEUNIK),
     SAISON: String(row.SAISON ?? '').trim(),
     READMIN: Number(row.READMIN ?? 0) || 0,
     COMMENT: row.COMMENT === null ? null : String(row.COMMENT ?? ''),

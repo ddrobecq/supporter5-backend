@@ -2727,6 +2727,8 @@ export interface TourMatchWithNamesRow {
   TABEXT: number;
   ETAT: number;
   IDCIRC: string | null;
+  /** Competition of the tour; null when the tour or its competition is unknown. */
+  COCLEUNIK: number | null;
   /** 1 when the home club is the single 1st (provisional or final) of its group in an eliminatory tour, 0 otherwise. */
   DOM_QUALIFIE: number;
   /** Same as DOM_QUALIFIE for the away club. */
@@ -2749,6 +2751,7 @@ export async function getTourMatchesForRencontre(id: string | number): Promise<T
        r."TABEXT",
        r."ETAT",
        r."IDCIRC",
+       t."COCLEUNIK",
       r."PADOMSource",
       r."PAEXTSource",
        COALESCE(cd."CLUB", r."DOMICILE") AS "DOMICILE_NOM",
@@ -2756,6 +2759,7 @@ export async function getTourMatchesForRencontre(id: string | number): Promise<T
        ${qualifiedSideSql('r.TUCLEUNIK', 'r.DOMICILE')} AS "DOM_QUALIFIE",
        ${qualifiedSideSql('r.TUCLEUNIK', 'r.EXTERIEUR')} AS "EXT_QUALIFIE"
      FROM "RENCO" r
+     LEFT JOIN "TOUR" t ON t."TUCLEUNIK" = r."TUCLEUNIK"
      LEFT JOIN "CLUB" cd ON cd."IDCLUB" = r."DOMICILE"
      LEFT JOIN "CLUB" ce ON ce."IDCLUB" = r."EXTERIEUR"
      WHERE r."TUCLEUNIK" = (SELECT "TUCLEUNIK" FROM "RENCO" WHERE "RECLEUNIK" = ?)
@@ -2793,6 +2797,7 @@ export async function getTourMatchesForRencontre(id: string | number): Promise<T
     TABEXT: toInt(row.TABEXT),
     ETAT: toInt(row.ETAT, 1) || 1,
     IDCIRC: row.IDCIRC == null ? null : toText(row.IDCIRC),
+    COCLEUNIK: row.COCLEUNIK == null ? null : toInt(row.COCLEUNIK),
     DOM_QUALIFIE: toInt(row.DOM_QUALIFIE),
     EXT_QUALIFIE: toInt(row.EXT_QUALIFIE),
   }));
